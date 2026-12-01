@@ -165,7 +165,7 @@ def build(queue):
     # 목록 페이지
     cards = "".join(
         f'<a class="card" href="/journal/{p["slug"]}/">'
-        + (f'<img src="/{p["cover"]}" alt="" width="960" height="527" loading="lazy">' if p.get("cover") else f'<div class="ph"><span>{html.escape(p["cat"])}</span></div>')
+        + (f'<img src="/{p["cover"]}" alt="{html.escape(p.get("cover_alt") or p["h1"].replace("|"," ").strip())}" width="960" height="527" loading="lazy">' if p.get("cover") else f'<div class="ph"><span>{html.escape(p["cat"])}</span></div>')
         + f'<small>{html.escape(p["cat"])} · {fmt_date(p["date"])}</small><b>{html.escape(p["h1"].replace("|", " "))}</b><p>{html.escape(p["description"])}</p></a>'
         for p in reversed(posts))
     lst = tpl("list.html").replace("{{CARDS}}", cards)
@@ -206,7 +206,7 @@ def update_home(posts):
         return
     cards = "".join(
         f'<a class="jc" href="/journal/{p["slug"]}/"><span class="ji">'
-        + (f'<img src="/{p["cover"]}" alt="" width="960" height="527" loading="lazy">' if p.get("cover") else "")
+        + (f'<img src="/{p["cover"]}" alt="{html.escape(p.get("cover_alt") or p["h1"].replace("|"," ").strip())}" width="960" height="527" loading="lazy">' if p.get("cover") else "")
         + f'</span><span class="jt"><small>{html.escape(p["cat"])} · {fmt_date(p["date"])}</small><b>{" ".join("<span>" + html.escape(x.strip()) + "</span>" for x in p["h1"].split("|"))}</b></span></a>'
         for p in list(reversed(posts))[:3])
     new = page[:page.index(a) + len(a)] + cards + page[page.index(b):]
