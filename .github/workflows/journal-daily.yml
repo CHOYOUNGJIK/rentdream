@@ -1,8 +1,9 @@
 name: journal-daily
-# 월·수·금 오전 9시 7분(KST)에 _journal/queue.json의 다음 글 1편을 공개한다
+# 오전 9시 7분(KST)에 _journal/queue.json의 다음 글 1편을 공개한다
+# 12/8까지는 매일, 12/9부터는 월·수·금만 (수동 실행은 요일과 관계없이 공개)
 on:
   schedule:
-    - cron: '7 0 * * 1,3,5'
+    - cron: '7 0 * * *'
   workflow_dispatch:
 permissions:
   contents: write
@@ -12,9 +13,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: 발행 요일 확인
+        id: day
+        run: |
+          d=$(TZ=Asia/Seoul date +%F); w=$(TZ=Asia/Seoul date +%u)
+          if [ "${{ github.event_name }}" = "schedule" ] && [[ "$d" > "2026-12-08" ]] && [ "$w" != 1 ] && [ "$w" != 3 ] && [ "$w" != 5 ]; then
+            echo "skip=1" >> "$GITHUB_OUTPUT"; echo "발행 요일 아님 ($d, 요일 $w)"
+          fi
       - name: 다음 글 공개
+        if: steps.day.outputs.skip != '1'
         run: python3 _tools/journal.py publish
       - name: 커밋
+        if: steps.day.outputs.skip != '1'
         run: |
           git config user.name "rentdream-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -23,6 +33,7 @@ jobs:
           git commit -m "journal: 오늘의 글 공개"
           git push
       - name: GitHub Pages 다시 빌드
+        if: steps.day.outputs.skip != '1'
         run: |
           curl -s -X POST \
             -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
