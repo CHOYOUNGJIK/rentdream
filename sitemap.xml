@@ -47,7 +47,7 @@
   </url>
   <url>
     <loc>https://rentdream.kr/journal/</loc>
-    <lastmod>2026-12-16</lastmod>
+    <lastmod>2026-12-18</lastmod>
     <priority>0.6</priority>
   </url>
   <url>
@@ -123,6 +123,11 @@
   <url>
     <loc>https://rentdream.kr/journal/filming-car-rent/</loc>
     <lastmod>2026-12-16</lastmod>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://rentdream.kr/journal/porsche-911-rent/</loc>
+    <lastmod>2026-12-18</lastmod>
     <priority>0.8</priority>
   </url>
 </urlset>
