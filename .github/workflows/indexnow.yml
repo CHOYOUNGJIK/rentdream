@@ -1,0 +1,22 @@
+name: indexnow-all
+# 사이트맵의 모든 주소를 IndexNow(네이버·빙 등)에 한 번에 알린다. 페이지를 크게 고친 뒤 수동 실행
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 키 파일 공개 확인
+        run: |
+          key=$(python3 -c "import sys;sys.path.insert(0,'_tools');import journal;print(journal.INDEXNOW_KEY)")
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://rentdream.kr/$key.txt")
+            if [ "$code" = "200" ]; then echo "키 파일 확인"; exit 0; fi
+            sleep 20
+          done
+          echo "키 파일이 아직 공개되지 않음"; exit 1
+      - name: 전체 주소 알림
+        run: python3 _tools/journal.py indexnow all

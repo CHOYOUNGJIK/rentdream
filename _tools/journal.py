@@ -4,6 +4,7 @@
 _journal/queue.json 순서대로 글을 공개한다.
   python3 _tools/journal.py build     공개된 글만 다시 만든다
   python3 _tools/journal.py publish   다음 글 1편을 오늘 날짜로 공개하고 다시 만든다
+  python3 _tools/journal.py indexnow [all]   오늘 공개한 글(또는 사이트맵 전체) 주소를 IndexNow로 네이버·빙 등에 알린다
 
 글 원고는 _journal/posts/<slug>.txt (밑줄로 시작하는 폴더라 사이트에는 올라가지 않음)
 """
@@ -13,12 +14,19 @@ import json
 import os
 import re
 import sys
+import urllib.request
+from email.utils import format_datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "_journal")
 OUT = os.path.join(ROOT, "journal")
 SITE = "https://rentdream.kr"
 KST = datetime.timezone(datetime.timedelta(hours=9))
+# 키워드 전용 페이지. 원고 머리의 pages: 줄로 글과 연결하고, 빌드 때 페이지 하단 관련 글을 갱신한다
+KW_PAGES = ["/supercar/", "/import-car/", "/lamborghini/", "/ferrari/", "/porsche/", "/bentley/", "/range-rover/", "/g63/"]
+KW_BASE = "2026-12-28"  # 키워드 페이지 본문을 마지막으로 고친 날
+INDEXNOW_KEY = "3842f6a6c15f60deb6018b233eac45ee"
+INDEXNOW_ENDPOINTS = ["https://searchadvisor.naver.com/indexnow", "https://api.indexnow.org/indexnow"]
 
 
 def today():
@@ -181,7 +189,8 @@ def build(queue):
 
     # 사이트맵
     last = posts[-1]["date"] if posts else today()
-    urls = [(f"{SITE}/", None, "1.0"), (f"{SITE}/supercar/", "2026-11-28", "0.9"), (f"{SITE}/import-car/", "2026-11-28", "0.9"), (f"{SITE}/lamborghini/", "2026-11-28", "0.9"), (f"{SITE}/ferrari/", "2026-11-28", "0.9"), (f"{SITE}/porsche/", "2026-11-28", "0.9"), (f"{SITE}/bentley/", "2026-11-28", "0.9"), (f"{SITE}/range-rover/", "2026-11-28", "0.9"), (f"{SITE}/g63/", "2026-11-28", "0.9"), (f"{SITE}/journal/", last, "0.6")]
+    kw_mod = update_keyword_pages(posts)
+    urls = [(f"{SITE}/", None, "1.0")] + [(f"{SITE}{pg}", kw_mod[pg], "0.9") for pg in KW_PAGES] + [(f"{SITE}/journal/", last, "0.6")]
     urls += [(f"{SITE}/journal/{p['slug']}/", p["date"], "0.8") for p in posts]
     sm = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
     old = open(os.path.join(ROOT, "sitemap.xml"), encoding="utf-8").read()
@@ -192,8 +201,83 @@ def build(queue):
     sm.append("</urlset>")
     with open(os.path.join(ROOT, "sitemap.xml"), "w", encoding="utf-8") as f:
         f.write("\n".join(sm) + "\n")
+    write_rss(posts)
     update_home(posts)
     return posts
+
+
+def write_rss(posts):
+    """journal/rss.xml: 최신 글 20편, 본문 전체 포함 (네이버 서치어드바이저 RSS 제출용)"""
+    esc = lambda s: html.escape(s, quote=False)
+    items = []
+    for p in list(reversed(posts))[:20]:
+        url = f"{SITE}/journal/{p['slug']}/"
+        d = datetime.datetime.fromisoformat(p["date"]).replace(hour=9, tzinfo=KST)
+        body, _ = render_body(p["body"])
+        body = body.replace('src="/', f'src="{SITE}/').replace('href="/', f'href="{SITE}/')
+        cover = f'<p><img src="{SITE}/{p["cover"]}" alt="{html.escape(p.get("cover_alt", ""))}"></p>' if p.get("cover") else ""
+        items.append(
+            "  <item>\n"
+            f"    <title>{esc(p['title'].replace(' | 렌트드림', ''))}</title>\n"
+            f"    <link>{url}</link>\n"
+            f"    <guid isPermaLink=\"true\">{url}</guid>\n"
+            f"    <pubDate>{format_datetime(d)}</pubDate>\n"
+            f"    <category>{esc(p['cat'])}</category>\n"
+            f"    <description>{esc(p['description'])}</description>\n"
+            f"    <content:encoded><![CDATA[{cover}{body}]]></content:encoded>\n"
+            "  </item>")
+    last = format_datetime(datetime.datetime.fromisoformat(posts[-1]["date"]).replace(hour=9, tzinfo=KST)) if posts else ""
+    xml = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+           '<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:atom="http://www.w3.org/2005/Atom">\n'
+           '<channel>\n'
+           '  <title>렌트드림 Journal</title>\n'
+           f'  <link>{SITE}/journal/</link>\n'
+           f'  <atom:link href="{SITE}/journal/rss.xml" rel="self" type="application/rss+xml"/>\n'
+           '  <description>수입차·슈퍼카 렌트를 준비할 때 알아두면 좋은 차량별 안내와 이용 가이드</description>\n'
+           '  <language>ko</language>\n'
+           f'  <lastBuildDate>{last}</lastBuildDate>\n'
+           + "\n".join(items) + "\n</channel>\n</rss>\n")
+    with open(os.path.join(OUT, "rss.xml"), "w", encoding="utf-8") as f:
+        f.write(xml)
+
+
+def indexnow(urls):
+    """IndexNow로 바뀐 주소를 알린다. 실패해도 발행에는 영향 없음"""
+    if not urls:
+        print("알릴 주소 없음")
+        return
+    data = json.dumps({"host": "rentdream.kr", "key": INDEXNOW_KEY,
+                       "keyLocation": f"{SITE}/{INDEXNOW_KEY}.txt", "urlList": urls}).encode()
+    for ep in INDEXNOW_ENDPOINTS:
+        try:
+            req = urllib.request.Request(ep, data=data, headers={"Content-Type": "application/json; charset=utf-8"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                print("IndexNow", ep, r.status, len(urls), "건")
+        except Exception as e:
+            print("IndexNow 실패", ep, e)
+
+
+def update_keyword_pages(posts):
+    """키워드 페이지 하단 '관련 글'을 pages: 로 연결된 공개 글로 갱신하고, 페이지별 lastmod를 돌려준다"""
+    mods = {}
+    for pg in KW_PAGES:
+        tagged = [p for p in posts if pg in p.get("pages", "").split()]
+        main = [p for p in tagged if p.get("pages", "").split()[0] == pg][:1]  # 그 페이지의 첫 총론 글
+        rest = [p for p in reversed(tagged) if p not in main]  # 나머지는 최신순
+        pick = (main + rest)[:4]
+        mods[pg] = max([KW_BASE] + [p["date"] for p in pick])
+        links = "".join(
+            f'<a href="/journal/{p["slug"]}/"><span><small>{html.escape(p["cat"])}</small><b>{html.escape(p["h1"].replace("|", " "))}</b></span><i>›</i></a>'
+            for p in pick)
+        links += '<a href="/journal/"><span><small>Journal</small><b>렌트 가이드 전체 보기</b></span><i>›</i></a>'
+        path = os.path.join(ROOT, pg.strip("/"), "index.html")
+        with open(path, encoding="utf-8") as f:
+            page = f.read()
+        new = re.sub(r'(<nav class="rd" aria-label="관련 글">).*?(</nav>)', lambda m: m.group(1) + links + m.group(2), page, count=1, flags=re.S)
+        if new != page:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(new)
+    return mods
 
 
 def update_home(posts):
@@ -229,6 +313,16 @@ def main():
         nxt["date"] = today()
         save_queue(q)
         print("공개:", nxt["slug"])
+    if cmd == "indexnow":
+        if len(sys.argv) > 2 and sys.argv[2] == "all":
+            sm = open(os.path.join(ROOT, "sitemap.xml"), encoding="utf-8").read()
+            urls = re.findall(r"<loc>([^<]+)</loc>", sm) + [f"{SITE}/journal/rss.xml"]
+        else:
+            urls = [f"{SITE}/journal/{p['slug']}/" for p in q if p.get("date") == today()]
+            if urls:
+                urls += [f"{SITE}/journal/", f"{SITE}/", f"{SITE}/journal/rss.xml"]
+        indexnow(urls)
+        return
     posts = build(q)
     print("공개된 글", len(posts), "편")
 
